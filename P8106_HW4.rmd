@@ -1,0 +1,181 @@
+---
+title: "P8106_HW4_sp4436"
+author: "Sukhman Parhar"
+date: "2026-04-21"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set
+
+library(tidyverse)
+library(ISLR)
+library(glmnet)
+library(caret)
+library(tidymodels)
+library(corrplot)
+library(ggplot2)
+library(plotmo)
+library(ggrepel)
+library(pls)
+library(pdp)
+library(earth)
+library(splines)
+library(mgcv)
+library(patchwork)
+library(rpart)
+library(rpart.plot)
+library(ranger)
+library(gbm)
+library(pROC)
+```
+
+# Question 1
+
+## load and clean the data
+
+```{r}
+# Load in the data 
+college <- read_csv("College.csv")
+
+# look at the data
+#str(college)
+#dim(college)
+#summary(college)
+#colSums(is.na(college))
+
+# clean the data
+
+# remove college var
+college <- college %>% select(-College)
+
+# cap grad rate at 100% anything above is impossible
+college$Grad.Rate[college$Grad.Rate > 100] <- 100
+
+college <- na.omit(college)
+```
+
+## Data partition
+
+```{r}
+set.seed(2)
+
+data_split <- initial_split(college, prop = 0.8)
+
+training_data <- training(data_split)
+testing_data  <- testing(data_split)
+```
+
+## Part A: Build a regression tree on the training data to predict the response. Create a plot of the tree.
+
+```{r}
+set.seed(2)
+
+#10-fold CV
+ctrl <- trainControl(method = "cv", number = 10)
+
+
+set.seed(2)
+rpart.fit = train(Outstate ~ .,
+                  training_data,
+                  method = "rpart",
+                  tuneGrid = data.frame(cp = exp(seq(-10, -3, length = 100))),
+                           trControl = ctrl)
+
+plot(rpart.fit, xTrans = log)
+
+rpart.fit$bestTune
+
+rpart.plot(rpart.fit$finalModel)
+```
+
+## Part B: Perform random forest on the training data. Report the variable importance and the test error.
+
+### Random Forest
+
+```{r}
+set.seed(2)
+
+rf.grid = expand.grid(mtry = 1:16, 
+                      splitrule = "variance",
+                      min.node.size = 1:6) 
+set.seed(2)
+
+rf.fit = train(Outstate ~ .,
+               data = training_data,
+               method = "ranger",
+               tuneGrid = rf.grid,
+               trControl = ctrl)
+
+ggplot(rf.fit, highlight = TRUE)
+```
+
+```{r}
+set.seed(2)
+
+# Barplot for var importance
+rf.final = ranger(
+  Outstate ~ .,
+  data = training_data,
+  mtry = rf.fit$bestTune$mtry,
+  splitrule = "variance",
+  min.node.size = rf.fit$bestTune$min.node.size,
+  importance = "permutation",
+  scale.permutation.importance = TRUE
+)
+
+# Variable importance
+barplot(
+  sort(ranger::importance(rf.final), decreasing = FALSE),
+  las = 2,
+  horiz = TRUE,
+  col = colorRampPalette(c("#D8BFD8", "#524F81"))(length(ranger::importance(rf.final)))
+)
+
+# Test Error
+RMSE(predict(rf.fit, newdata = testing_data), testing_data$Outstate)
+```
+
+### 
+The most important variables in this model are Expend, Room.Board, Apps, and Accept. The least important are Books, S.F.Ratio, and Top25perc.
+
+Test error = 1842.87
+
+## Part C: Perform boosting on the training data. Report the variable importance and the test error.
+
+```{r}
+set.seed(2)
+
+# 10-fold CV
+ctrl <- trainControl(method = "cv", number = 10)
+                     
+# Tuning grid exactly in slide style
+gbm.grid <- expand.grid(
+  n.trees = c(100, 200, 500, 1000, 2000, 5000, 10000),
+  interaction.depth = 1:4,
+  shrinkage = c(0.005, 0.01, 0.05),
+  n.minobsinnode = c(10)
+)
+
+gbm.fit <- train(
+  Outstate ~ .,
+  data = training_data,
+  method = "gbm",
+  tuneGrid = gbm.grid,
+  trControl = ctrl,
+  verbose = FALSE
+)
+
+ggplot(gbm.fit, highlight = TRUE)
+
+# Variable importance
+summary(gbm.fit$finalModel, las = 2, cBars = ncol(training_data) - 1, cex.names = 0.6)
+
+# Test error
+RMSE(predict(gbm.fit, newdata = testing_data), testing_data$Outstate)
+```
+
+### 
+The most important variables in this model are Expend, Room.Board, Apps, and Terminal The least important are Books, Top25perc., and Top10perc
+
+Test error = 1796.02
