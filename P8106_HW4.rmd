@@ -179,3 +179,127 @@ RMSE(predict(gbm.fit, newdata = testing_data), testing_data$Outstate)
 The most important variables in this model are Expend, Room.Board, Apps, and Terminal The least important are Books, Top25perc., and Top10perc
 
 Test error = 1796.02
+
+# Question 2
+
+## load and clean the data
+
+```{r}
+# Load in the data 
+auto <- read_csv("auto.csv") %>% 
+  na.omit() %>% 
+  as.data.frame()
+
+# Remove cars with 3 cylinders
+auto <- auto[auto$cylinders != 3, ]
+
+# Convert Outcome (mpg_cat) to factor
+auto$mpg_cat <- factor(auto$mpg_cat)
+
+# Convert Origin to factor 
+auto$origin <- as.factor(auto$origin)
+
+#summary(auto)
+```
+
+## Split the data
+```{r}
+set.seed(2)
+
+split <- initial_split(auto, prop = 0.7)
+
+train_data <- training(split)
+test_data  <- testing(split)
+
+# set up cross validation control
+ctrl <- trainControl(method = "cv", number = 10,
+                     summaryFunction = twoClassSummary,
+                     classProbs = TRUE)
+```
+
+## Part A: Perform random forest on the training data. Report the variable importance and the test error.
+
+```{r}
+set.seed(2)
+
+tree1 = rpart(formula = mpg_cat ~ .,
+              data = train_data,
+              control = rpart.control(cp = 0))
+
+cpTable = printcp(tree1)
+
+plotcp(tree1)
+```
+
+### Tree with min CV error 
+
+```{r}
+minErr = which.min(cpTable[,4])
+tree2 = rpart::prune(tree1, cp = cpTable[minErr,1])
+rpart.plot(tree2)
+```
+
+### 1SE rule 
+
+```{r}
+tree3 = rpart::prune(tree1, cp = cpTable[cpTable[,4]<cpTable[minErr,4]+cpTable[minErr,5],1][1])
+rpart.plot(tree3)
+```
+
+###
+The trees have the same size using the 1SE rule and min CV error. 
+
+## Part B: Perform boosting on the training data and report the variable importance. Report the test data performance.
+
+```{r}
+set.seed(2)
+
+gbmA.grid <- expand.grid(
+  n.trees = c(100, 200, 500, 1000, 2000, 5000, 10000),
+  interaction.depth = 1:5,
+  shrinkage = c(0.001, 0.003, 0.005),
+  n.minobsinnode = 10
+)
+
+gbmA.fit <- train(
+  mpg_cat ~ .,
+  train_data,
+  tuneGrid = gbmA.grid,
+  trControl = ctrl,
+  method = "gbm",
+  distribution = "adaboost",
+  metric = "ROC",
+  verbose = FALSE
+)
+
+ggplot(gbmA.fit, highlight = TRUE)
+```
+
+```{r}
+summary(gbmA.fit$finalModel, las = 2, cBars = ncol(train_data) - 1, cex.names = 0.6)
+
+# Predicted probabilities for the positive class
+gbmA.prob <- predict(gbmA.fit, newdata = test_data, type = "prob")[, 1]
+
+# Predicted classes
+gbmA.pred <- predict(gbmA.fit, newdata = test_data)
+
+# Confusion matrix
+confusionMatrix(gbmA.pred, test_data$mpg_cat)
+
+# Test misclassification error
+mean(gbmA.pred != test_data$mpg_cat)
+
+# Test AUC
+roc.gbmA <- roc(test_data$mpg_cat, gbmA.prob)
+roc.gbmA$auc
+
+plot(roc.gbmA, legacy.axes = TRUE)
+```
+
+###
+The most important variables are Displacement, Weight, and Year, and the least important are origin2, origin3, and acceleration. 
+
+Area under the curve: 0.9839
+
+The model worked well on the test data, with an area under the ROC curve (AUC) of 0.9839. This tells us there was strong classification performance. The ROC curve shows high sensitivity and a low false positive rates.
